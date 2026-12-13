@@ -16,7 +16,19 @@ function parseLeadimDate(dateStr?: string): string {
   return date.toISOString();
 }
 
+let activeSyncPromise: Promise<number> | null = null;
+
 export async function syncNewLeadsFromLeadim(): Promise<number> {
+  if (activeSyncPromise) {
+    return activeSyncPromise;
+  }
+  activeSyncPromise = runSyncNewLeadsFromLeadim().finally(() => {
+    activeSyncPromise = null;
+  });
+  return activeSyncPromise;
+}
+
+async function runSyncNewLeadsFromLeadim(): Promise<number> {
   try {
     const username = process.env.LEADIM_USERNAME || 'gili.harutz@gmail.com';
     const password = process.env.LEADIM_PASSWORD || 'Gili0394!!';

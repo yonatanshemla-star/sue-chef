@@ -15,10 +15,24 @@ export async function POST(req: Request) {
        return NextResponse.json({ success: true, lead: data });
     }
 
-    // Merge existing lead with new data
+    // Strip lawyer-isolated fields so admin updates never overwrite Gili's independent state
+    const {
+      lawyerStatus: _ls,
+      lawyerGeneralNotes: _lgn,
+      lawyerLiveCallNotes: _llcn,
+      lawyerFollowUpDate: _lfud,
+      lawyerCallCount: _lcc,
+      lawyerLastContacted: _llc,
+      lawyerDisqualificationReason: _ldr,
+      lawyerNotes: _ln,
+      deletedByLawyer: _dbl,
+      ...adminSafeData
+    } = data;
+
+    // Merge existing lead with new admin data
     const updatedLead = {
       ...leads[existingIndex],
-      ...data,
+      ...adminSafeData,
       lastContacted: new Date().toISOString()
     };
 

@@ -355,6 +355,16 @@ export async function saveLead(lead: Lead): Promise<void> {
     return;
   }
 
+  // Prevent duplicate inserts for the same leadimId across concurrent requests
+  if (lead.leadimId) {
+    const { rows: existing } = await sql`
+      SELECT id FROM leads WHERE data->>'leadimId' = ${lead.leadimId} LIMIT 1
+    `;
+    if (existing && existing.length > 0 && existing[0].id !== lead.id) {
+      return;
+    }
+  }
+
   await sql`
     INSERT INTO leads (id, data, created_at) 
     VALUES (${lead.id}, ${JSON.stringify(lead)}, ${lead.createdAt})

@@ -62,7 +62,7 @@ export async function GET() {
     const giliLeads = activeLeads.map(l => {
       return {
         ...l,
-        status: l.lawyerStatus || l.status || 'חדש',
+        status: l.lawyerStatus || 'חדש',
         generalNotes: l.lawyerGeneralNotes || '',
         liveCallNotes: l.lawyerLiveCallNotes || '',
         followUpDate: l.lawyerFollowUpDate || '',
