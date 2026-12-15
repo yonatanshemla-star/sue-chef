@@ -1,9 +1,13 @@
 import { 
   getLeads, 
   saveLead, 
-  updateLead, 
   getDeletedLeadimIdentifiers 
 } from '@/utils/storage';
+import {
+  loginToLeadim,
+  openAllLeads100PerPage,
+  postLeadimLeads,
+} from '@/utils/leadimClient';
 import { v4 as uuidv4 } from 'uuid';
 
 function parseLeadimDate(dateStr?: string): string {
@@ -41,44 +45,7 @@ export async function syncNewLeadsFromLeadim(options?: { force?: boolean }): Pro
 
 async function runSyncNewLeadsFromLeadim(): Promise<number> {
   try {
-    const username = process.env.LEADIM_USERNAME || 'gili.harutz@gmail.com';
-    const password = process.env.LEADIM_PASSWORD || 'Gili0394!!';
-    const accountId = process.env.LEADIM_ACCOUNT_ID || '6553';
-
-    // 1. Login to Lead.IM
-    const getRes = await fetch('https://sys.lead.im/account/login', {
-      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
-    });
-    const initCookie = getRes.headers.get('set-cookie');
-    const html = await getRes.text();
-
-    const viewstate = html.match(/id="__VIEWSTATE"\s+value="([^"]+)"/)?.[1] || '';
-    const viewstategen = html.match(/id="__VIEWSTATEGENERATOR"\s+value="([^"]+)"/)?.[1] || '';
-
-    const loginParams = new URLSearchParams();
-    loginParams.append('__EVENTTARGET', 'lm$mpi$scms_csm');
-    loginParams.append('__EVENTARGUMENT', '');
-    loginParams.append('__CMD', 'login');
-    loginParams.append('__ARG', '');
-    loginParams.append('__VIEWSTATE', viewstate);
-    loginParams.append('__VIEWSTATEGENERATOR', viewstategen);
-    loginParams.append('lm$mpi$scms_csm_txt', 'passed');
-    loginParams.append('lm$contMain$txtUser', username);
-    loginParams.append('lm$contMain$txtPass', password);
-
-    const loginRes = await fetch('https://sys.lead.im/account/login', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'Cookie': initCookie || '',
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-      },
-      body: loginParams.toString(),
-      redirect: 'manual',
-    });
-
-    const authCookie = loginRes.headers.get('set-cookie');
-    const allCookies = [initCookie, authCookie].filter(Boolean).map(c => c!.split(';')[0]).join('; ');
+    const session = await loginToLeadim();
 
     const dbLeads = await getLeads();
     const deleted = await getDeletedLeadimIdentifiers();
@@ -86,65 +53,10 @@ async function runSyncNewLeadsFromLeadim(): Promise<number> {
     const mainCrmLeads = dbLeads.filter(l => l.source !== 'CSV Campaign' && !l.id?.startsWith('cmp_'));
     const existingLeadimIds = new Set(mainCrmLeads.map(l => l.leadimId).filter(Boolean));
 
-    // 2. Fetch initial leads page (Page 1) to get actual leads page ViewState
-    const leadsPageRes = await fetch(`https://sys.lead.im/a/${accountId}/leads`, {
-      headers: {
-        'Cookie': allCookies,
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-      },
-    });
-
-    let currentHtml = await leadsPageRes.text();
-    let currentVs = currentHtml.match(/id="__VIEWSTATE"\s+value="([^"]+)"/)?.[1] || viewstate;
-    let currentVsg = currentHtml.match(/id="__VIEWSTATEGENERATOR"\s+value="([^"]+)"/)?.[1] || viewstategen;
-
-    // 3. Set date range to all leads
-    const drangeParams = new URLSearchParams();
-    drangeParams.append('__EVENTTARGET', 'lm$mpi$scms_csm');
-    drangeParams.append('__EVENTARGUMENT', '');
-    drangeParams.append('__CMD', 'lm_sidebar_contSidebar_sideMenu_dv_ct_dvFilters_fs_lblCRange_crange_change_drange');
-    drangeParams.append('__ARG', 'allleads');
-    drangeParams.append('__VIEWSTATE', currentVs);
-    drangeParams.append('__VIEWSTATEGENERATOR', currentVsg);
-    drangeParams.append('lm$mpi$scms_csm_txt', 'passed');
-
-    const drangeRes = await fetch(`https://sys.lead.im/a/${accountId}/leads`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'Cookie': allCookies,
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-      },
-      body: drangeParams.toString(),
-    });
-
-    currentHtml = await drangeRes.text();
-    currentVs = currentHtml.match(/id="__VIEWSTATE"\s+value="([^"]+)"/)?.[1] || currentVs;
-    currentVsg = currentHtml.match(/id="__VIEWSTATEGENERATOR"\s+value="([^"]+)"/)?.[1] || currentVsg;
-
-    // 4. Set page size to 100 leads per page
-    const ippParams = new URLSearchParams();
-    ippParams.append('__EVENTTARGET', 'lm$mpi$scms_csm');
-    ippParams.append('__EVENTARGUMENT', '');
-    ippParams.append('__CMD', 'lm_toolbar_contToolbar_pgrPager_cmd');
-    ippParams.append('__ARG', 'ipp100');
-    ippParams.append('__VIEWSTATE', currentVs);
-    ippParams.append('__VIEWSTATEGENERATOR', currentVsg);
-    ippParams.append('lm$mpi$scms_csm_txt', 'passed');
-
-    const ippRes = await fetch(`https://sys.lead.im/a/${accountId}/leads`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'Cookie': allCookies,
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-      },
-      body: ippParams.toString(),
-    });
-
-    currentHtml = await ippRes.text();
-    currentVs = currentHtml.match(/id="__VIEWSTATE"\s+value="([^"]+)"/)?.[1] || currentVs;
-    currentVsg = currentHtml.match(/id="__VIEWSTATEGENERATOR"\s+value="([^"]+)"/)?.[1] || currentVsg;
+    const firstPage = await openAllLeads100PerPage(session);
+    let currentHtml = firstPage.html;
+    let currentVs = firstPage.viewstate;
+    let currentVsg = firstPage.viewstategen;
 
     let totalNewLeadsCount = 0;
     let pageNum = 1;
@@ -237,19 +149,10 @@ async function runSyncNewLeadsFromLeadim(): Promise<number> {
       pageParams.append('__VIEWSTATE', currentVs);
       pageParams.append('__VIEWSTATEGENERATOR', currentVsg);
 
-      const pageRes = await fetch(`https://sys.lead.im/a/${accountId}/leads`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'Cookie': allCookies,
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-        },
-        body: pageParams.toString(),
-      });
-
-      currentHtml = await pageRes.text();
-      currentVs = currentHtml.match(/id="__VIEWSTATE"\s+value="([^"]+)"/)?.[1] || currentVs;
-      currentVsg = currentHtml.match(/id="__VIEWSTATEGENERATOR"\s+value="([^"]+)"/)?.[1] || currentVsg;
+      const nextPage = await postLeadimLeads(session, pageParams, currentVs, currentVsg);
+      currentHtml = nextPage.html;
+      currentVs = nextPage.viewstate;
+      currentVsg = nextPage.viewstategen;
     }
 
     return totalNewLeadsCount;

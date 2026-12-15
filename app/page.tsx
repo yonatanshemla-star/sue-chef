@@ -10,6 +10,7 @@ import InteractiveSVGChart from "@/components/InteractiveSVGChart";
 import DisqualificationDonutChart from "@/components/DisqualificationDonutChart";
 import AudioSettingsModal from "@/components/AudioSettingsModal";
 import CampaignDashboard from "@/components/CampaignDashboard";
+import ToastNotification, { type ToastItem, type ToastType } from "@/components/ToastNotification";
 
 // -- Simple CountUp Component --
 function SimpleCountUp({ value, suffix = '', prefix = '' }: { value: number | string, suffix?: string, prefix?: string }) {
@@ -403,6 +404,24 @@ export default function Home() {
 
   const [isSyncingRetro, setIsSyncingRetro] = useState<boolean>(false);
   const [isPullingLeadimStatuses, setIsPullingLeadimStatuses] = useState<boolean>(false);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const showToast = useCallback(
+    (title: string, details?: string, type: ToastType = "info", durationMs = 7000) => {
+      const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      setToasts((prev) => [...prev.slice(-2), { id, title, details, type }]);
+      if (durationMs > 0) {
+        setTimeout(() => {
+          setToasts((prev) => prev.filter((t) => t.id !== id));
+        }, durationMs);
+      }
+    },
+    []
+  );
 
   const handlePullLeadimStatuses = async () => {
     setIsPullingLeadimStatuses(true);
@@ -410,21 +429,21 @@ export default function Home() {
       const res = await fetch('/api/leadim/pull-statuses', { method: 'POST' });
       const data = await res.json();
       if (data.success) {
-        await fetchLeads();
+        await fetchLeads(false);
         const parts: string[] = [
-          `נסרקו ${data.scannedCount} לידים אחרונים מ-Lead.IM.`,
+          `נסרקו ${data.scannedCount} לידים אחרונים מ-Lead.IM`,
           `נמחקו (חתם / לא רלוונטי / במעקב): ${data.deletedCount}`,
           `עודכנו סטטוסים: ${data.updatedCount}`,
         ];
         if (Array.isArray(data.deletedNames) && data.deletedNames.length > 0) {
-          parts.push(`\nנמחקו:\n- ${data.deletedNames.slice(0, 15).join('\n- ')}`);
+          parts.push(`\nנמחקו:\n• ${data.deletedNames.slice(0, 15).join('\n• ')}`);
         }
-        alert(parts.join('\n'));
+        showToast('הסנכרון מ-Lead.IM הושלם', parts.join('\n'), 'success', 9000);
       } else {
-        alert(data.error || 'שגיאה בסנכרון סטטוסים מ-Lead.IM');
+        showToast('שגיאה בסנכרון מ-Lead.IM', data.error || 'לא ניתן היה לסנכרן סטטוסים', 'error');
       }
     } catch (e: any) {
-      alert('שגיאת תקשורת בסנכרון סטטוסים מ-Lead.IM');
+      showToast('שגיאת תקשורת', 'שגיאת תקשורת בסנכרון סטטוסים מ-Lead.IM', 'error');
     } finally {
       setIsPullingLeadimStatuses(false);
     }
@@ -436,12 +455,16 @@ export default function Home() {
       const res = await fetch('/api/leadim/sync-retroactive');
       const data = await res.json();
       if (data.success) {
-        alert(`הסנכרון בדיעבד הושלם בהצלחה! סונכרנו ${data.archivedLeadsSynced} לידים שהיו במצב נגמר/פסול.`);
+        showToast(
+          'הסנכרון בדיעבד הושלם בהצלחה',
+          `סונכרנו ${data.archivedLeadsSynced} לידים שהיו במצב נגמר/פסול.`,
+          'success'
+        );
       } else {
-        alert(data.error || 'שגיאה בביצוע סנכרון בדיעבד');
+        showToast('שגיאה בסנכרון בדיעבד', data.error || 'לא ניתן היה לבצע סנכרון בדיעבד', 'error');
       }
     } catch (e: any) {
-      alert('שגיאת תקשורת בביצוע סנכרון בדיעבד');
+      showToast('שגיאת תקשורת', 'שגיאת תקשורת בביצוע סנכרון בדיעבד', 'error');
     } finally {
       setIsSyncingRetro(false);
     }
@@ -5379,6 +5402,7 @@ const ringback = new RingbackGenerator();
       </aside>
 
       </main>
+      <ToastNotification toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }

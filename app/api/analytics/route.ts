@@ -1,5 +1,5 @@
 import { NextResponse, NextRequest } from 'next/server';
-import { sql } from '@vercel/postgres';
+import { sql } from '@/utils/db';
 
 export async function GET(request: NextRequest) {
   try {

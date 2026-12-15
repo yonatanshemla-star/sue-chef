@@ -1,4 +1,4 @@
-import { sql } from '@vercel/postgres';
+import { sql } from '@/utils/db';
 
 export interface AITask {
   id: string;
@@ -112,6 +112,19 @@ export async function initDB() {
         campaign TEXT,
         created_at TIMESTAMP DEFAULT NOW()
       )
+    `;
+    await sql`
+      CREATE INDEX IF NOT EXISTS idx_leads_created_at
+      ON leads (created_at DESC)
+    `;
+    await sql`
+      CREATE INDEX IF NOT EXISTS idx_leads_leadim_id
+      ON leads ((data->>'leadimId'))
+      WHERE data->>'leadimId' IS NOT NULL
+    `;
+    await sql`
+      CREATE INDEX IF NOT EXISTS idx_debug_voice_logs_created_at
+      ON debug_voice_logs (created_at DESC)
     `;
   })().catch((err) => {
     dbInitPromise = null;
@@ -505,6 +518,9 @@ export function getMemoryIncomingCall(): CachedIncomingCall | null {
   return cached;
 }
 
+let lastVoiceLogPruneAt = 0;
+const VOICE_LOG_PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
 export async function logVoiceRequest(data: any): Promise<void> {
   try {
     const rawFrom = (data?.From || data?.from || '').toString();
@@ -521,6 +537,14 @@ export async function logVoiceRequest(data: any): Promise<void> {
 
     await initDB();
     await sql`INSERT INTO debug_voice_logs (data) VALUES (${JSON.stringify(data)})`;
+
+    // Prune debug voice logs older than 30 days at most once per day
+    if (Date.now() - lastVoiceLogPruneAt > VOICE_LOG_PRUNE_INTERVAL_MS) {
+      lastVoiceLogPruneAt = Date.now();
+      sql`DELETE FROM debug_voice_logs WHERE created_at < NOW() - INTERVAL '30 days'`.catch(
+        (err) => console.error('Prune voice logs error:', err)
+      );
+    }
   } catch (e) {
     console.error('Log voice error:', e);
   }

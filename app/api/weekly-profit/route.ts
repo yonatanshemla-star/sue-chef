@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { NextRequest } from 'next/server';
-import { sql } from '@vercel/postgres';
+import { sql } from '@/utils/db';
 
 function getWeekBounds(offset: number = 0) {
   const now = new Date();

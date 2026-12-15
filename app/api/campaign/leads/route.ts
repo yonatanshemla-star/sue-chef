@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getLeads, saveLead, Lead } from '@/utils/storage';
-import { sql } from '@vercel/postgres';
+import { sql } from '@/utils/db';
 
 export async function GET() {
   try {

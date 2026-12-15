@@ -4,6 +4,7 @@ import {
   saveLead, 
   Lead
 } from '@/utils/storage';
+import { loginToLeadim, fetchLeadimLeadsPage, postLeadimLeads } from '@/utils/leadimClient';
 import { v4 as uuidv4 } from 'uuid';
 
 function parseHebrewDate(dateStr: string) {
@@ -60,56 +61,8 @@ function buildNotes(item: any) {
 
 export async function POST() {
   try {
-    const username = process.env.LEADIM_USERNAME || 'gili.harutz@gmail.com';
-    const password = process.env.LEADIM_PASSWORD || 'Gili0394!!';
-    const accountId = process.env.LEADIM_ACCOUNT_ID || '6553';
-
-    // 1. Login
-    const getRes = await fetch('https://sys.lead.im/account/login', {
-      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
-    });
-    const initCookie = getRes.headers.get('set-cookie');
-    const html = await getRes.text();
-
-    const viewstate = html.match(/id="__VIEWSTATE"\s+value="([^"]+)"/)?.[1] || '';
-    const viewstategen = html.match(/id="__VIEWSTATEGENERATOR"\s+value="([^"]+)"/)?.[1] || '';
-
-    const loginParams = new URLSearchParams();
-    loginParams.append('__EVENTTARGET', 'lm$mpi$scms_csm');
-    loginParams.append('__EVENTARGUMENT', '');
-    loginParams.append('__CMD', 'login');
-    loginParams.append('__ARG', '');
-    loginParams.append('__VIEWSTATE', viewstate);
-    loginParams.append('__VIEWSTATEGENERATOR', viewstategen);
-    loginParams.append('lm$mpi$scms_csm_txt', 'passed');
-    loginParams.append('lm$contMain$txtUser', username);
-    loginParams.append('lm$contMain$txtPass', password);
-
-    const loginRes = await fetch('https://sys.lead.im/account/login', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'Cookie': initCookie || '',
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-      },
-      body: loginParams.toString(),
-      redirect: 'manual',
-    });
-
-    const authCookie = loginRes.headers.get('set-cookie');
-    const allCookies = [initCookie, authCookie].filter(Boolean).map(c => c!.split(';')[0]).join('; ');
-
-    // 2. GET leads page
-    const initialLeadsRes = await fetch(`https://sys.lead.im/a/${accountId}/leads`, {
-      headers: {
-        'Cookie': allCookies,
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-      },
-    });
-
-    const initialLeadsHtml = await initialLeadsRes.text();
-    let leadsVs = initialLeadsHtml.match(/id="__VIEWSTATE"\s+value="([^"]+)"/)?.[1] || '';
-    let leadsVsg = initialLeadsHtml.match(/id="__VIEWSTATEGENERATOR"\s+value="([^"]+)"/)?.[1] || '';
+    const session = await loginToLeadim();
+    const initial = await fetchLeadimLeadsPage(session);
 
     // 3. Set page size to 100
     const ippParams = new URLSearchParams();
@@ -117,21 +70,11 @@ export async function POST() {
     ippParams.append('__EVENTARGUMENT', '');
     ippParams.append('__CMD', 'lm_toolbar_contToolbar_pgrPager_cmd');
     ippParams.append('__ARG', 'ipp100');
-    ippParams.append('__VIEWSTATE', leadsVs);
-    ippParams.append('__VIEWSTATEGENERATOR', leadsVsg);
+    ippParams.append('__VIEWSTATE', initial.viewstate);
+    ippParams.append('__VIEWSTATEGENERATOR', initial.viewstategen);
     ippParams.append('lm$mpi$scms_csm_txt', 'passed');
 
-    const currentRes = await fetch(`https://sys.lead.im/a/${accountId}/leads`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'Cookie': allCookies,
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-      },
-      body: ippParams.toString(),
-    });
-
-    const currentHtml = await currentRes.text();
+    const { html: currentHtml } = await postLeadimLeads(session, ippParams, initial.viewstate, initial.viewstategen);
 
     const dbLeads = await getLeads();
     const existingLeadimIds = new Set(dbLeads.map(l => l.leadimId).filter(Boolean));

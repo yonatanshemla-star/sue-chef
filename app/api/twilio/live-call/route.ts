@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { sql } from '@vercel/postgres';
+import { sql } from '@/utils/db';
 import { getMemoryIncomingCall } from '@/utils/storage';
 
 export const dynamic = 'force-dynamic';

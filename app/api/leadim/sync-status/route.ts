@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getLeads, updateLead } from '@/utils/storage';
+import { loginToLeadim, fetchLeadimLeadsPage, postLeadimLeads } from '@/utils/leadimClient';
 import fs from 'fs';
 
 const logFile = 'webhook.log';
@@ -68,57 +69,11 @@ export async function POST(req: Request) {
     const effectivePhone = phone || (targetDbLead ? targetDbLead.phone : undefined);
     const effectiveName = clientName || (targetDbLead ? targetDbLead.clientName : undefined);
 
-    const username = process.env.LEADIM_USERNAME || 'gili.harutz@gmail.com';
-    const password = process.env.LEADIM_PASSWORD || 'Gili0394!!';
-    const accountId = process.env.LEADIM_ACCOUNT_ID || '6553';
-
-    // Step 1: GET login page to obtain ViewState tokens
-    const getRes = await fetch('https://sys.lead.im/account/login', {
-      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
-    });
-    const initCookie = getRes.headers.get('set-cookie');
-    const html = await getRes.text();
-
-    const viewstate = html.match(/id="__VIEWSTATE"\s+value="([^"]+)"/)?.[1] || '';
-    const viewstategen = html.match(/id="__VIEWSTATEGENERATOR"\s+value="([^"]+)"/)?.[1] || '';
-
-    // Step 2: Login POST
-    const loginParams = new URLSearchParams();
-    loginParams.append('__EVENTTARGET', 'lm$mpi$scms_csm');
-    loginParams.append('__EVENTARGUMENT', '');
-    loginParams.append('__CMD', 'login');
-    loginParams.append('__ARG', '');
-    loginParams.append('__VIEWSTATE', viewstate);
-    loginParams.append('__VIEWSTATEGENERATOR', viewstategen);
-    loginParams.append('lm$mpi$scms_csm_txt', 'passed');
-    loginParams.append('lm$contMain$txtUser', username);
-    loginParams.append('lm$contMain$txtPass', password);
-
-    const loginRes = await fetch('https://sys.lead.im/account/login', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'Cookie': initCookie || '',
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-      },
-      body: loginParams.toString(),
-      redirect: 'manual',
-    });
-
-    const authCookie = loginRes.headers.get('set-cookie');
-    const allCookies = [initCookie, authCookie].filter(Boolean).map(c => c!.split(';')[0]).join('; ');
-
-    // Step 3: GET initial leads page to extract leads page ViewState
-    const initialLeadsRes = await fetch(`https://sys.lead.im/a/${accountId}/leads`, {
-      headers: {
-        'Cookie': allCookies,
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-      },
-    });
-
-    const initialLeadsHtml = await initialLeadsRes.text();
-    const leadsVs = initialLeadsHtml.match(/id="__VIEWSTATE"\s+value="([^"]+)"/)?.[1] || '';
-    const leadsVsg = initialLeadsHtml.match(/id="__VIEWSTATEGENERATOR"\s+value="([^"]+)"/)?.[1] || '';
+    const session = await loginToLeadim();
+    const { accountId } = session;
+    const initialLeads = await fetchLeadimLeadsPage(session);
+    const leadsVs = initialLeads.viewstate;
+    const leadsVsg = initialLeads.viewstategen;
 
     let targetLeadimId = effectiveLeadimId;
 
@@ -138,19 +93,7 @@ export async function POST(req: Request) {
       drangeParams.append('lm$sidebar$contSidebar$sideMenu$dv$ct$dvFilters$fs$lblCRange$crange$dvWrap$dvMenu$clndrFrom$txtDate', '01/01/2015 00:00');
       drangeParams.append('lm$sidebar$contSidebar$sideMenu$dv$ct$dvFilters$fs$ddlFilterStatuses', '');
 
-      const drangeRes = await fetch(`https://sys.lead.im/a/${accountId}/leads`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'Cookie': allCookies,
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-        },
-        body: drangeParams.toString(),
-      });
-
-      const drangeHtml = await drangeRes.text();
-      const drangeVs = drangeHtml.match(/id="__VIEWSTATE"\s+value="([^"]+)"/)?.[1] || '';
-      const drangeVsg = drangeHtml.match(/id="__VIEWSTATEGENERATOR"\s+value="([^"]+)"/)?.[1] || '';
+      const drangeRes = await postLeadimLeads(session, drangeParams, leadsVs, leadsVsg);
 
       // 4b. Perform phone search using drangeVs
       const searchParams = new URLSearchParams();
@@ -158,25 +101,16 @@ export async function POST(req: Request) {
       searchParams.append('__EVENTARGUMENT', '');
       searchParams.append('__CMD', 'lm_sidebar_contSidebar_sideMenu_dv_ct_dvFilters_fs_sbox_lm_srch');
       searchParams.append('__ARG', 'vgsrch');
-      searchParams.append('__VIEWSTATE', drangeVs);
-      searchParams.append('__VIEWSTATEGENERATOR', drangeVsg);
+      searchParams.append('__VIEWSTATE', drangeRes.viewstate);
+      searchParams.append('__VIEWSTATEGENERATOR', drangeRes.viewstategen);
       searchParams.append('lm$mpi$scms_csm_txt', 'passed');
       if (effectivePhone) {
         searchParams.append('lm$sidebar$contSidebar$sideMenu$dv$ct$dvFilters$fs$sbox$dvBox$txtSearchFor', effectivePhone.replace(/\D/g, '').slice(-9));
         searchParams.append('lm$sidebar$contSidebar$sideMenu$dv$ct$dvFilters$fs$sbox$dvBox$dvMenu$ddlSearchIn', '223860');
       }
 
-      const searchRes = await fetch(`https://sys.lead.im/a/${accountId}/leads`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'Cookie': allCookies,
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-        },
-        body: searchParams.toString(),
-      });
-
-      const searchHtml = await searchRes.text();
+      const searchRes = await postLeadimLeads(session, searchParams, drangeRes.viewstate, drangeRes.viewstategen);
+      const searchHtml = searchRes.html;
       const trRegex = /<tr[^>]*data-arg="(\d+)"[^>]*>([\s\S]*?)<\/tr>/gi;
       let trMatch;
       while ((trMatch = trRegex.exec(searchHtml)) !== null) {
@@ -226,16 +160,7 @@ export async function POST(req: Request) {
     changeStatusParams.append('__CMD', 'leads_chngstt');
     changeStatusParams.append('__ARG', `1#${accountId}#${targetLeadimId}#${targetStatusId}`);
 
-    const changeRes = await fetch(`https://sys.lead.im/a/${accountId}/leads`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'Cookie': allCookies,
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-      },
-      body: changeStatusParams.toString(),
-    });
-
+    const changeRes = await postLeadimLeads(session, changeStatusParams);
     logSync(`Status change HTTP result: ${changeRes.status}`);
     return NextResponse.json({ success: true, leadimId: targetLeadimId, statusId: targetStatusId });
   } catch (error: any) {

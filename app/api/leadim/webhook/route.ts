@@ -7,6 +7,7 @@ import {
 } from '@/utils/storage';
 import { v4 as uuidv4 } from 'uuid';
 import { sendWhatsAppWelcome } from '@/utils/whatsapp';
+import { loginToLeadim, postLeadimLeads } from '@/utils/leadimClient';
 import fs from 'fs';
 
 function matchLeadByPhone(rawPhone: string | undefined | null, leadsList: Lead[]): Lead | undefined {
@@ -88,66 +89,20 @@ function findValueByKeys(data: any, keys: string[]): any {
 // Background helper to resolve leadimId from Lead.IM if missing from webhook payload
 async function autoResolveLeadimId(leadId: string, phone: string, clientName: string) {
   try {
-    const username = process.env.LEADIM_USERNAME || 'gili.harutz@gmail.com';
-    const password = process.env.LEADIM_PASSWORD || 'Gili0394!!';
-    const accountId = process.env.LEADIM_ACCOUNT_ID || '6553';
-
-    const getRes = await fetch('https://sys.lead.im/account/login', {
-      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
-    });
-    const initCookie = getRes.headers.get('set-cookie');
-    const html = await getRes.text();
-
-    const viewstate = html.match(/id="__VIEWSTATE"\s+value="([^"]+)"/)?.[1] || '';
-    const viewstategen = html.match(/id="__VIEWSTATEGENERATOR"\s+value="([^"]+)"/)?.[1] || '';
-
-    const loginParams = new URLSearchParams();
-    loginParams.append('__EVENTTARGET', 'lm$mpi$scms_csm');
-    loginParams.append('__EVENTARGUMENT', '');
-    loginParams.append('__CMD', 'login');
-    loginParams.append('__ARG', '');
-    loginParams.append('__VIEWSTATE', viewstate);
-    loginParams.append('__VIEWSTATEGENERATOR', viewstategen);
-    loginParams.append('lm$mpi$scms_csm_txt', 'passed');
-    loginParams.append('lm$contMain$txtUser', username);
-    loginParams.append('lm$contMain$txtPass', password);
-
-    const loginRes = await fetch('https://sys.lead.im/account/login', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'Cookie': initCookie || '',
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-      },
-      body: loginParams.toString(),
-      redirect: 'manual',
-    });
-
-    const authCookie = loginRes.headers.get('set-cookie');
-    const allCookies = [initCookie, authCookie].filter(Boolean).map(c => c!.split(';')[0]).join('; ');
+    const session = await loginToLeadim();
 
     const drangeParams = new URLSearchParams();
     drangeParams.append('__EVENTTARGET', 'lm$mpi$scms_csm');
     drangeParams.append('__EVENTARGUMENT', '');
     drangeParams.append('__CMD', 'lm_sidebar_contSidebar_sideMenu_dv_ct_dvFilters_fs_lblCRange_crange_change_drange');
     drangeParams.append('__ARG', '');
-    drangeParams.append('__VIEWSTATE', viewstate);
-    drangeParams.append('__VIEWSTATEGENERATOR', viewstategen);
+    drangeParams.append('__VIEWSTATE', session.viewstate);
+    drangeParams.append('__VIEWSTATEGENERATOR', session.viewstategen);
     drangeParams.append('lm$mpi$scms_csm_txt', 'passed');
     drangeParams.append('lm$sidebar$contSidebar$sideMenu$dv$ct$dvFilters$fs$lblCRange$crange$dvWrap$dvMenu$clndrFrom$txtDate', '01/01/2020 00:00');
     drangeParams.append('lm$sidebar$contSidebar$sideMenu$dv$ct$dvFilters$fs$ddlFilterStatuses', '');
 
-    const drangeRes = await fetch(`https://sys.lead.im/a/${accountId}/leads`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'Cookie': allCookies,
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-      },
-      body: drangeParams.toString(),
-    });
-
-    const leadsHtml = await drangeRes.text();
+    const { html: leadsHtml } = await postLeadimLeads(session, drangeParams, session.viewstate, session.viewstategen);
     const trRegex = /<tr[^>]*data-arg="(\d+)"[^>]*>([\s\S]*?)<\/tr>/gi;
     let trMatch;
     let foundLeadimId: string | null = null;
