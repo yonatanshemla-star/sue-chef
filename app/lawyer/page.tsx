@@ -162,14 +162,14 @@ export default function LawyerDashboard() {
 
   // Fetch leads - Silent background refresh so table never disappears
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const fetchLeads = async (isBackground = false) => {
+  const fetchLeads = async (isBackground = false, forceSync = false) => {
     if (!isBackground && leads.length === 0) {
       setLoading(true);
     } else {
       setIsRefreshing(true);
     }
     try {
-      const res = await fetch('/api/lawyer/leads');
+      const res = await fetch(forceSync ? '/api/lawyer/leads?sync=1' : '/api/lawyer/leads');
       const data = await res.json();
       if (data.success) {
         setLeads(data.leads || []);
@@ -213,13 +213,56 @@ export default function LawyerDashboard() {
   };
 
   useEffect(() => {
-    fetchLeads(false);
+    let lastActivity = Date.now();
+    let hiddenSince: number | null = null;
+    const IDLE_TIMEOUT_MS = 5 * 60 * 1000;
+
+    const isUserActive = () =>
+      typeof document !== 'undefined' &&
+      !document.hidden &&
+      Date.now() - lastActivity < IDLE_TIMEOUT_MS;
+
+    const markActive = () => {
+      lastActivity = Date.now();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        hiddenSince = Date.now();
+      } else {
+        const hiddenDuration = hiddenSince ? Date.now() - hiddenSince : 0;
+        hiddenSince = null;
+        lastActivity = Date.now();
+        if (hiddenDuration > 30000) {
+          fetchLeads(true, false);
+        }
+      }
+    };
+
+    window.addEventListener('pointerdown', markActive, { passive: true });
+    window.addEventListener('keydown', markActive, { passive: true });
+    window.addEventListener('touchstart', markActive, { passive: true });
+    window.addEventListener('focus', markActive);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    fetchLeads(false, false);
     fetchTwilioBalance();
-    const interval = setInterval(() => {
-      fetchLeads(true);
-      fetchTwilioBalance();
-    }, 30000);
-    return () => clearInterval(interval);
+    const leadsInterval = setInterval(() => {
+      if (isUserActive()) fetchLeads(true, false);
+    }, 120000); // 2 minutes
+    const balanceInterval = setInterval(() => {
+      if (isUserActive()) fetchTwilioBalance();
+    }, 300000); // 5 minutes
+
+    return () => {
+      clearInterval(leadsInterval);
+      clearInterval(balanceInterval);
+      window.removeEventListener('pointerdown', markActive);
+      window.removeEventListener('keydown', markActive);
+      window.removeEventListener('touchstart', markActive);
+      window.removeEventListener('focus', markActive);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
   }, []);
 
   useEffect(() => {
@@ -600,7 +643,7 @@ export default function LawyerDashboard() {
                 }} className="w-10 h-10 border dark:border-slate-800 rounded-xl flex items-center justify-center transition-all hover:bg-amber-50 dark:hover:bg-amber-900/20 text-amber-500">
                   {darkMode ? <Sun size={18}/> : <Moon size={18}/>}
                 </button>
-                <button onClick={() => fetchLeads(true)} className="w-10 h-10 border dark:border-slate-800 rounded-xl flex items-center justify-center transition-all hover:bg-emerald-50 dark:hover:bg-emerald-900/20 text-emerald-500">
+                <button onClick={() => fetchLeads(true, true)} className="w-10 h-10 border dark:border-slate-800 rounded-xl flex items-center justify-center transition-all hover:bg-emerald-50 dark:hover:bg-emerald-900/20 text-emerald-500">
                    <RefreshCw size={18} className={isRefreshing ? 'animate-spin' : ''}/>
                 </button>
                 <button onClick={handleLogout} className="w-10 h-10 border dark:border-slate-800 rounded-xl flex items-center justify-center transition-all hover:bg-rose-50 dark:hover:bg-rose-950/20 text-slate-400 hover:text-rose-600" title="התנתק מהמערכת">
@@ -684,7 +727,7 @@ export default function LawyerDashboard() {
 
             {/* Refresh */}
             <button 
-              onClick={() => fetchLeads(true)} 
+              onClick={() => fetchLeads(true, true)} 
               className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border dark:border-slate-800 shadow-sm hover:shadow transition-all text-emerald-600 dark:text-emerald-400"
               title="רענן לידים"
             >

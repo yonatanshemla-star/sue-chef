@@ -17,14 +17,25 @@ function parseLeadimDate(dateStr?: string): string {
 }
 
 let activeSyncPromise: Promise<number> | null = null;
+let lastSyncCompletedAt = 0;
+const SYNC_COOLDOWN_MS = 5 * 60 * 1000; // 5 minutes between automatic Lead.IM scrapes
 
-export async function syncNewLeadsFromLeadim(): Promise<number> {
+export async function syncNewLeadsFromLeadim(options?: { force?: boolean }): Promise<number> {
+  const force = Boolean(options?.force);
+  if (!force && lastSyncCompletedAt > 0 && Date.now() - lastSyncCompletedAt < SYNC_COOLDOWN_MS) {
+    return 0;
+  }
   if (activeSyncPromise) {
     return activeSyncPromise;
   }
-  activeSyncPromise = runSyncNewLeadsFromLeadim().finally(() => {
-    activeSyncPromise = null;
-  });
+  activeSyncPromise = runSyncNewLeadsFromLeadim()
+    .then((count) => {
+      lastSyncCompletedAt = Date.now();
+      return count;
+    })
+    .finally(() => {
+      activeSyncPromise = null;
+    });
   return activeSyncPromise;
 }
 

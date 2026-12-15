@@ -70,43 +70,54 @@ export interface Lead {
   deletedByLawyer?: boolean;
 }
 
+let dbInitPromise: Promise<void> | null = null;
+
 export async function initDB() {
-  await sql`
-    CREATE TABLE IF NOT EXISTS leads (
-      id TEXT PRIMARY KEY,
-      data JSONB NOT NULL,
-      created_at TIMESTAMP DEFAULT NOW()
-    )
-  `;
-  await sql`
-    CREATE TABLE IF NOT EXISTS debug_voice_logs (
-      id SERIAL PRIMARY KEY,
-      data JSONB NOT NULL,
-      created_at TIMESTAMP DEFAULT NOW()
-    )
-  `;
-  await sql`
-    CREATE TABLE IF NOT EXISTS deleted_leads (
-      id TEXT PRIMARY KEY,
-      leadim_id TEXT,
-      phone TEXT,
-      created_at TIMESTAMP DEFAULT NOW()
-    )
-  `;
-  await sql`
-    CREATE TABLE IF NOT EXISTS system_settings (
-      key TEXT PRIMARY KEY,
-      value JSONB NOT NULL,
-      updated_at TIMESTAMP DEFAULT NOW()
-    )
-  `;
-  await sql`
-    CREATE TABLE IF NOT EXISTS excluded_leadim_leads (
-      leadim_id TEXT PRIMARY KEY,
-      campaign TEXT,
-      created_at TIMESTAMP DEFAULT NOW()
-    )
-  `;
+  if (dbInitPromise) {
+    return dbInitPromise;
+  }
+  dbInitPromise = (async () => {
+    await sql`
+      CREATE TABLE IF NOT EXISTS leads (
+        id TEXT PRIMARY KEY,
+        data JSONB NOT NULL,
+        created_at TIMESTAMP DEFAULT NOW()
+      )
+    `;
+    await sql`
+      CREATE TABLE IF NOT EXISTS debug_voice_logs (
+        id SERIAL PRIMARY KEY,
+        data JSONB NOT NULL,
+        created_at TIMESTAMP DEFAULT NOW()
+      )
+    `;
+    await sql`
+      CREATE TABLE IF NOT EXISTS deleted_leads (
+        id TEXT PRIMARY KEY,
+        leadim_id TEXT,
+        phone TEXT,
+        created_at TIMESTAMP DEFAULT NOW()
+      )
+    `;
+    await sql`
+      CREATE TABLE IF NOT EXISTS system_settings (
+        key TEXT PRIMARY KEY,
+        value JSONB NOT NULL,
+        updated_at TIMESTAMP DEFAULT NOW()
+      )
+    `;
+    await sql`
+      CREATE TABLE IF NOT EXISTS excluded_leadim_leads (
+        leadim_id TEXT PRIMARY KEY,
+        campaign TEXT,
+        created_at TIMESTAMP DEFAULT NOW()
+      )
+    `;
+  })().catch((err) => {
+    dbInitPromise = null;
+    throw err;
+  });
+  return dbInitPromise;
 }
 
 export interface CampaignSettings {
@@ -319,6 +330,50 @@ export async function getAllUniqueCampaigns(): Promise<{ campaign: string; count
   }
 }
 
+export async function getActiveCrmLeads(role: 'admin' | 'lawyer'): Promise<Lead[]> {
+  try {
+    await initDB();
+    if (role === 'admin') {
+      const { rows } = await sql`
+        SELECT data FROM leads l
+        WHERE l.id NOT LIKE 'cmp_%'
+          AND l.id NOT LIKE 'manual_%'
+          AND COALESCE(l.data->>'source', '') != 'CSV Campaign'
+          AND COALESCE(l.data->>'campaignTag', '') != 'קמפיין פולואפ 2026'
+          AND COALESCE(l.data->>'createdRole', '') != 'lawyer'
+          AND COALESCE((l.data->>'lawyerOnly')::boolean, false) = false
+          AND COALESCE((l.data->>'deletedByAdmin')::boolean, false) = false
+          AND NOT EXISTS (
+            SELECT 1 FROM deleted_leads dl
+            WHERE dl.leadim_id IS NOT NULL
+              AND dl.leadim_id = l.data->>'leadimId'
+          )
+        ORDER BY l.created_at DESC
+      `;
+      return rows.map(r => r.data as Lead);
+    }
+
+    const { rows } = await sql`
+      SELECT data FROM leads l
+      WHERE l.id NOT LIKE 'cmp_%'
+        AND COALESCE(l.data->>'source', '') != 'CSV Campaign'
+        AND COALESCE((l.data->>'deletedByLawyer')::boolean, false) = false
+        AND COALESCE((l.data->>'adminOnly')::boolean, false) = false
+        AND COALESCE(l.data->>'createdRole', '') != 'admin'
+        AND NOT EXISTS (
+          SELECT 1 FROM deleted_leads dl
+          WHERE dl.leadim_id IS NOT NULL
+            AND dl.leadim_id = l.data->>'leadimId'
+        )
+      ORDER BY l.created_at DESC
+    `;
+    return rows.map(r => r.data as Lead);
+  } catch (error) {
+    console.error(`DB getActiveCrmLeads(${role}) error:`, error);
+    throw error;
+  }
+}
+
 export async function getLeads(): Promise<Lead[]> {
   try {
     await initDB();
@@ -430,8 +485,40 @@ export async function getDeletedLeadimIdentifiers(): Promise<{ leadimIds: Set<st
   }
 }
 
+export interface CachedIncomingCall {
+  from: string;
+  timestamp: string;
+  receivedAt: number;
+}
+
+const globalForVoice = globalThis as typeof globalThis & {
+  __sueChefLastIncomingCall?: CachedIncomingCall | null;
+};
+
+export function getMemoryIncomingCall(): CachedIncomingCall | null {
+  const cached = globalForVoice.__sueChefLastIncomingCall;
+  if (!cached) return null;
+  if (Date.now() - cached.receivedAt > 35000) {
+    globalForVoice.__sueChefLastIncomingCall = null;
+    return null;
+  }
+  return cached;
+}
+
 export async function logVoiceRequest(data: any): Promise<void> {
   try {
+    const rawFrom = (data?.From || data?.from || '').toString();
+    if (rawFrom && !rawFrom.startsWith('client:') && !rawFrom.startsWith('sip:')) {
+      let displayPhone = rawFrom;
+      if (displayPhone.startsWith('+972')) displayPhone = '0' + displayPhone.slice(4);
+      else if (displayPhone.startsWith('972')) displayPhone = '0' + displayPhone.slice(3);
+      globalForVoice.__sueChefLastIncomingCall = {
+        from: displayPhone,
+        timestamp: new Date().toISOString(),
+        receivedAt: Date.now(),
+      };
+    }
+
     await initDB();
     await sql`INSERT INTO debug_voice_logs (data) VALUES (${JSON.stringify(data)})`;
   } catch (e) {

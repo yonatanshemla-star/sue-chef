@@ -1,13 +1,23 @@
 import { NextResponse } from 'next/server';
 import { sql } from '@vercel/postgres';
-import { getLeads } from '@/utils/storage';
+import { getMemoryIncomingCall } from '@/utils/storage';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
 export async function GET() {
   try {
-    // 1. Query for any incoming call arriving in the last 30 seconds
+    // On persistent Node servers (e.g. Railway), serve live incoming call state from memory
+    // so polling never wakes up Neon Compute.
+    if (process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID) {
+      const cached = getMemoryIncomingCall();
+      return NextResponse.json({
+        success: true,
+        activeCall: cached ? { from: cached.from, timestamp: cached.timestamp } : null,
+      });
+    }
+
+    // Fallback for serverless environments (e.g. Vercel): query DB for incoming calls in last 30s
     const { rows } = await sql`
       SELECT data, created_at 
       FROM debug_voice_logs 

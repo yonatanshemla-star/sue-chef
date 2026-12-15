@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { 
-  getLeads, 
+  getActiveCrmLeads, 
   getCampaignSettings, 
   isCampaignExcluded,
   getCampaignAllowedCutoff,
@@ -8,13 +8,15 @@ import {
 } from '@/utils/storage';
 import { syncNewLeadsFromLeadim } from '@/utils/leadimSync';
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    // Auto-sync any newly arrived leads directly from Lead.IM
-    await syncNewLeadsFromLeadim().catch(err => console.error('LeadIM auto-sync error:', err));
+    const forceSync = new URL(request.url).searchParams.get('sync') === '1';
+
+    // Throttled auto-sync (at most once every 5 minutes unless manually forced with ?sync=1)
+    await syncNewLeadsFromLeadim({ force: forceSync }).catch(err => console.error('LeadIM auto-sync error:', err));
 
     const [leads, campaignSettings] = await Promise.all([
-      getLeads(),
+      getActiveCrmLeads('admin'),
       getCampaignSettings()
     ]);
     

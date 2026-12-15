@@ -979,9 +979,9 @@ export default function Home() {
   const pendingUpdatesRef = useRef<Record<string, Partial<Lead>>>({});
   const leadUpdateTimeoutRef = useRef<Record<string, NodeJS.Timeout>>({});
 
-  const fetchLeads = async () => {
+  const fetchLeads = async (forceSync = false) => {
     try {
-      const res = await fetch("/api/leads");
+      const res = await fetch(forceSync ? "/api/leads?sync=1" : "/api/leads");
       const data = await res.json();
       if (data.success) {
         const serverLeads: Lead[] = data.leads || [];
@@ -1818,18 +1818,73 @@ const ringback = new RingbackGenerator();
     }
   };
 
-  useEffect(() => { 
-    fetchTwilioData(); fetchLeads(); 
-    const i1 = setInterval(fetchTwilioData, 60000); 
-    const i2 = setInterval(fetchLeads, 30000); 
-    return () => { clearInterval(i1); clearInterval(i2); }; 
+  const leadsRef = useRef<Lead[]>(leads);
+  leadsRef.current = leads;
+  const lastActivityRef = useRef<number>(Date.now());
+  const hiddenSinceRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const IDLE_TIMEOUT_MS = 5 * 60 * 1000;
+    const isUserActive = () =>
+      typeof document !== 'undefined' &&
+      !document.hidden &&
+      Date.now() - lastActivityRef.current < IDLE_TIMEOUT_MS;
+
+    const markActive = () => {
+      lastActivityRef.current = Date.now();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        hiddenSinceRef.current = Date.now();
+      } else {
+        const hiddenDuration = hiddenSinceRef.current ? Date.now() - hiddenSinceRef.current : 0;
+        hiddenSinceRef.current = null;
+        lastActivityRef.current = Date.now();
+        if (hiddenDuration > 30000) {
+          fetchLeads(false);
+        }
+      }
+    };
+
+    window.addEventListener('pointerdown', markActive, { passive: true });
+    window.addEventListener('keydown', markActive, { passive: true });
+    window.addEventListener('touchstart', markActive, { passive: true });
+    window.addEventListener('focus', markActive);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    fetchTwilioData();
+    fetchLeads(false);
+    const i1 = setInterval(() => {
+      if (isUserActive()) fetchTwilioData();
+    }, 300000); // 5 minutes
+    const i2 = setInterval(() => {
+      if (isUserActive()) fetchLeads(false);
+    }, 120000); // 2 minutes
+
+    return () => {
+      clearInterval(i1);
+      clearInterval(i2);
+      window.removeEventListener('pointerdown', markActive);
+      window.removeEventListener('keydown', markActive);
+      window.removeEventListener('touchstart', markActive);
+      window.removeEventListener('focus', markActive);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
   }, []);
 
-  // Polling for live incoming calls
+  // Polling for live incoming calls (paused when tab is hidden or user is idle > 5 min)
   const dismissedCallTimestampRef = useRef<string | null>(null);
 
   useEffect(() => {
+    const IDLE_TIMEOUT_MS = 5 * 60 * 1000;
     const checkLiveCall = async () => {
+      if (
+        typeof document !== 'undefined' &&
+        (document.hidden || Date.now() - lastActivityRef.current >= IDLE_TIMEOUT_MS)
+      ) {
+        return;
+      }
       try {
         const res = await fetch('/api/twilio/live-call');
         const data = await res.json();
@@ -1841,7 +1896,7 @@ const ringback = new RingbackGenerator();
           if (Date.now() - callTime < 35000) {
             let callerName = null;
             if (data.activeCall.from) {
-              const matchedLead = matchLeadByPhone(data.activeCall.from, leads);
+              const matchedLead = matchLeadByPhone(data.activeCall.from, leadsRef.current);
               if (matchedLead && matchedLead.clientName?.trim()) {
                 callerName = matchedLead.clientName.trim();
               }
@@ -1859,9 +1914,9 @@ const ringback = new RingbackGenerator();
     };
 
     checkLiveCall();
-    const interval = setInterval(checkLiveCall, 3000);
+    const interval = setInterval(checkLiveCall, 10000);
     return () => clearInterval(interval);
-  }, [leads]);
+  }, []);
 
   const handleTreeComplete = (answers: any) => {
     if (!liveNotesLead) return;
@@ -2515,7 +2570,7 @@ const ringback = new RingbackGenerator();
                 }} className={`w-10 h-10 border rounded-xl flex items-center justify-center transition-all hover:bg-indigo-50 dark:hover:bg-indigo-900/20 text-indigo-500`}>
                   {darkMode ? <Sun size={18}/> : <Moon size={18}/>}
                 </button>
-                <button onClick={() => { fetchTwilioData(); fetchLeads(); }} className={`w-10 h-10 border rounded-xl flex items-center justify-center transition-all hover:bg-emerald-50 dark:hover:bg-emerald-900/20 text-emerald-500`}>
+                <button onClick={() => { fetchTwilioData(); fetchLeads(true); }} className={`w-10 h-10 border rounded-xl flex items-center justify-center transition-all hover:bg-emerald-50 dark:hover:bg-emerald-900/20 text-emerald-500`}>
                    <RefreshCw size={18} className={(loadingLeads || loadingCalls) ? 'animate-spin' : ''}/>
                 </button>
              </div>
@@ -2588,7 +2643,7 @@ const ringback = new RingbackGenerator();
               <ArrowUpDown className={`w-5 h-5 ${isPullingLeadimStatuses ? 'animate-spin' : ''}`} />
               <span className="hidden sm:inline">{isPullingLeadimStatuses ? 'מסנכרן...' : 'סנכרן מ-Lead.IM'}</span>
             </button>
-            <button onClick={() => { fetchTwilioData(); fetchLeads(); }} className={`p-4 transition-all active:scale-95 group hover:bg-white dark:hover:bg-gray-800 ${cardClass}`}>
+            <button onClick={() => { fetchTwilioData(); fetchLeads(true); }} className={`p-4 transition-all active:scale-95 group hover:bg-white dark:hover:bg-gray-800 ${cardClass}`}>
               <RefreshCw className={`w-6 h-6 ${(loadingLeads || loadingCalls) ? 'animate-spin text-indigo-500' : 'text-gray-600'}`} />
             </button>
           </div>
