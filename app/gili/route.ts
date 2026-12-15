@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
+import { buildPublicUrl } from '@/utils/requestUrl';
 
 export async function GET(request: Request) {
-  const url = new URL(request.url);
-  const response = NextResponse.redirect(new URL('/lawyer', request.url));
+  const response = NextResponse.redirect(buildPublicUrl(request, '/lawyer'));
 
   // Set the sue_chef_auth cookie to 'lawyer' for 30 days
   response.cookies.set({

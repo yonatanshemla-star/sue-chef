@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
+import { buildPublicUrl } from '@/utils/requestUrl';
 
 function isProtectedPath(path: string) {
   const publicPaths = [
@@ -41,7 +42,7 @@ export function middleware(request: NextRequest) {
 
   // If the path is protected and user is NOT authenticated
   if (isProtectedPath(path) && !role) {
-    const loginUrl = new URL('/login', request.url);
+    const loginUrl = buildPublicUrl(request, '/login');
     return NextResponse.redirect(loginUrl);
   }
 
@@ -51,9 +52,9 @@ export function middleware(request: NextRequest) {
     // Only redirect if no override key is specified in query string
     if (!keyParam) {
       if (role === 'lawyer') {
-        return NextResponse.redirect(new URL('/lawyer', request.url));
+        return NextResponse.redirect(buildPublicUrl(request, '/lawyer'));
       }
-      return NextResponse.redirect(new URL('/', request.url));
+      return NextResponse.redirect(buildPublicUrl(request, '/'));
     }
   }
 
@@ -77,7 +78,7 @@ export function middleware(request: NextRequest) {
     if (path.startsWith('/api/')) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
     }
-    return NextResponse.redirect(new URL('/lawyer', request.url));
+    return NextResponse.redirect(buildPublicUrl(request, '/lawyer'));
   }
 
   // Admin trying to access /lawyer page — allow (admin can see everything)
