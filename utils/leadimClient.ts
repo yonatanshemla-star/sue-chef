@@ -15,11 +15,15 @@ export interface LeadimPageResult {
 }
 
 export function getLeadimConfig() {
-  return {
-    username: process.env.LEADIM_USERNAME || 'gili.harutz@gmail.com',
-    password: process.env.LEADIM_PASSWORD || 'Gili0394!!',
-    accountId: process.env.LEADIM_ACCOUNT_ID || '6553',
-  };
+  const username = process.env.LEADIM_USERNAME;
+  const password = process.env.LEADIM_PASSWORD;
+  const accountId = process.env.LEADIM_ACCOUNT_ID;
+
+  if (!username || !password || !accountId) {
+    throw new Error('Missing LEADIM_USERNAME, LEADIM_PASSWORD, or LEADIM_ACCOUNT_ID environment variables');
+  }
+
+  return { username, password, accountId };
 }
 
 export function extractViewState(

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { buildPublicUrl } from '@/utils/requestUrl';
+import { AUTH_COOKIE_NAME, verifyAuthCookie } from '@/utils/authCookie';
 
 function isProtectedPath(path: string) {
   const publicPaths = [
@@ -10,14 +11,17 @@ function isProtectedPath(path: string) {
     '/yonatan',
     '/admin',
     '/api/auth/',
+    // External webhooks only (no browser session)
+    '/api/leadim/webhook',
     '/api/leads/webhook',
-    '/api/twilio/',
-    '/api/voice',
     '/api/webhook',
+    '/api/voice',
+    '/api/twilio/voice',
+    '/api/twilio/voicemail',
+    '/api/twilio/call/bridge',
     '/api/backup/auto',
     '/api/backup/oauth-setup',
     '/api/backup/oauth-callback',
-    '/api/leadim/',
     '/ringback.mp3',
     '/qr.png'
   ];
@@ -33,15 +37,16 @@ function isProtectedPath(path: string) {
   return true;
 }
 
-export function middleware(request: NextRequest) {
-  const authCookie = request.cookies.get('sue_chef_auth');
+export async function middleware(request: NextRequest) {
+  const authCookie = request.cookies.get(AUTH_COOKIE_NAME);
   const path = request.nextUrl.pathname;
-  const rawRole = authCookie?.value;
-  // Treat legacy 'authenticated' value as admin
-  const role = rawRole === 'authenticated' ? 'admin' : rawRole;
+  const role = await verifyAuthCookie(authCookie?.value);
 
   // If the path is protected and user is NOT authenticated
   if (isProtectedPath(path) && !role) {
+    if (path.startsWith('/api/')) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     const loginUrl = buildPublicUrl(request, '/login');
     return NextResponse.redirect(loginUrl);
   }
@@ -65,6 +70,7 @@ export function middleware(request: NextRequest) {
     path.startsWith('/api/auth') ||
     path.startsWith('/api/twilio/token') ||
     path.startsWith('/api/twilio/balance') ||
+    path.startsWith('/api/twilio/live-call') ||
     path.startsWith('/api/twilio/call/') ||
     path.startsWith('/api/leadim/sync-status') ||
     path.startsWith('/api/voice') ||

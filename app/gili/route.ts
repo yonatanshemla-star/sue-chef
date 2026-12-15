@@ -1,18 +1,19 @@
 import { NextResponse } from 'next/server';
 import { buildPublicUrl } from '@/utils/requestUrl';
+import { AUTH_COOKIE_MAX_AGE, AUTH_COOKIE_NAME, signAuthRole } from '@/utils/authCookie';
 
 export async function GET(request: Request) {
   const response = NextResponse.redirect(buildPublicUrl(request, '/lawyer'));
+  const signedValue = await signAuthRole('lawyer');
 
-  // Set the sue_chef_auth cookie to 'lawyer' for 30 days
   response.cookies.set({
-    name: 'sue_chef_auth',
-    value: 'lawyer',
+    name: AUTH_COOKIE_NAME,
+    value: signedValue,
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
     sameSite: 'lax',
     path: '/',
-    maxAge: 60 * 60 * 24 * 30, // 30 days
+    maxAge: AUTH_COOKIE_MAX_AGE,
   });
 
   return response;

@@ -1,49 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getLeads } from '@/utils/storage';
+import { loginToLeadim } from '@/utils/leadimClient';
 
 export async function GET(req: NextRequest) {
   try {
     const leads = await getLeads();
 
-    const username = process.env.LEADIM_USERNAME || 'gili.harutz@gmail.com';
-    const password = process.env.LEADIM_PASSWORD || 'Gili0394!!';
-    const accountId = process.env.LEADIM_ACCOUNT_ID || '6553';
-
-    // 1. GET login page
-    const getRes = await fetch('https://sys.lead.im/account/login', {
-      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
-    });
-    const initCookie = getRes.headers.get('set-cookie');
-    const html = await getRes.text();
-
-    const viewstate = html.match(/id="__VIEWSTATE"\s+value="([^"]+)"/)?.[1] || '';
-    const viewstategen = html.match(/id="__VIEWSTATEGENERATOR"\s+value="([^"]+)"/)?.[1] || '';
-
-    // 2. Login
-    const loginParams = new URLSearchParams();
-    loginParams.append('__EVENTTARGET', 'lm$mpi$scms_csm');
-    loginParams.append('__EVENTARGUMENT', '');
-    loginParams.append('__CMD', 'login');
-    loginParams.append('__ARG', '');
-    loginParams.append('__VIEWSTATE', viewstate);
-    loginParams.append('__VIEWSTATEGENERATOR', viewstategen);
-    loginParams.append('lm$mpi$scms_csm_txt', 'passed');
-    loginParams.append('lm$contMain$txtUser', username);
-    loginParams.append('lm$contMain$txtPass', password);
-
-    const loginRes = await fetch('https://sys.lead.im/account/login', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'Cookie': initCookie || '',
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-      },
-      body: loginParams.toString(),
-      redirect: 'manual',
-    });
-
-    const authCookie = loginRes.headers.get('set-cookie');
-    const allCookies = [initCookie, authCookie].filter(Boolean).map(c => c!.split(';')[0]).join('; ');
+    const session = await loginToLeadim();
+    const { accountId, cookies: allCookies, viewstate, viewstategen } = session;
 
     // Filter untouched leads (0 calls, no status history)
     const untouchedLeads = leads.filter(l => {

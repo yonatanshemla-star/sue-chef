@@ -1,13 +1,21 @@
 import { NextResponse } from 'next/server';
+import { AUTH_COOKIE_MAX_AGE, AUTH_COOKIE_NAME, AuthRole, signAuthRole } from '@/utils/authCookie';
 
 export async function POST(request: Request) {
   try {
     const { password } = await request.json();
-    const adminPassword = (process.env.ADMIN_PASSWORD || 'admin123').toUpperCase();
-    const lawyerPassword = (process.env.LAWYER_PASSWORD || '').toUpperCase();
-    const inputPassword = (password || '').toUpperCase();
+    const adminPassword = (process.env.ADMIN_PASSWORD || '').trim().toUpperCase();
+    const lawyerPassword = (process.env.LAWYER_PASSWORD || '').trim().toUpperCase();
+    const inputPassword = (password || '').toString().trim().toUpperCase();
 
-    let role: 'admin' | 'lawyer' | null = null;
+    if (!adminPassword) {
+      return NextResponse.json(
+        { success: false, error: 'הגדרות אימות חסרות בשרת' },
+        { status: 500 }
+      );
+    }
+
+    let role: AuthRole | null = null;
 
     if (inputPassword === adminPassword) {
       role = 'admin';
@@ -22,17 +30,18 @@ export async function POST(request: Request) {
       );
     }
 
+    const signedValue = await signAuthRole(role);
     const response = NextResponse.json({ success: true, role });
 
-    // Set the auth cookie with role (expires in 30 days)
+    // Set HMAC-signed auth cookie (expires in 180 days)
     response.cookies.set({
-      name: 'sue_chef_auth',
-      value: role,
+      name: AUTH_COOKIE_NAME,
+      value: signedValue,
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
       path: '/',
-      maxAge: 60 * 60 * 24 * 30,
+      maxAge: AUTH_COOKIE_MAX_AGE,
     });
 
     return response;
