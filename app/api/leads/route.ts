@@ -12,8 +12,11 @@ export async function GET(request: Request) {
   try {
     const forceSync = new URL(request.url).searchParams.get('sync') === '1';
 
-    // Throttled auto-sync (at most once every 5 minutes unless manually forced with ?sync=1)
-    await syncNewLeadsFromLeadim({ force: forceSync }).catch(err => console.error('LeadIM auto-sync error:', err));
+    // Only block on Lead.IM scraping when explicitly requested via ?sync=1 (manual refresh).
+    // Regular page loads and auto-refreshes return immediately from PostgreSQL.
+    if (forceSync) {
+      await syncNewLeadsFromLeadim({ force: true }).catch(err => console.error('LeadIM auto-sync error:', err));
+    }
 
     const [leads, campaignSettings] = await Promise.all([
       getActiveCrmLeads('admin'),

@@ -1742,42 +1742,47 @@ const ringback = new RingbackGenerator();
     }
   };
 
-  const handleCloseLiveNotes = async () => {
+  const handleCloseLiveNotes = () => {
     const currentLead = liveNotesLead;
     if (!currentLead) return;
 
-    // 1. Get the absolute latest version of notes directly from the DOM before unmounting the modal
+    // 1. Capture the latest notes synchronously from the DOM before unmounting
     const textarea = document.getElementById('live-call-notes-textarea') as HTMLTextAreaElement | null;
     const notesToAnalyze = textarea ? textarea.value : (currentLead.liveCallNotes || '');
+    const previousNotes = currentLead.liveCallNotes || '';
+    const notesChanged = notesToAnalyze !== previousNotes;
 
-    // 2. Immediately save notes updates to state & PostgreSQL database (bypassing debounce)
-    await handleLeadUpdate(currentLead.id, { liveCallNotes: notesToAnalyze }, true);
-
-    // 3. Set to null to unmount the modal
+    // 2. Close the modal IMMEDIATELY (synchronously) so X never stalls or queues up
     setLiveNotesLead(null);
 
-    // 4. Trigger AI analysis asynchronously
-    if (notesToAnalyze && notesToAnalyze.trim()) {
-      try {
-        const res = await fetch('/api/leads/analyze-call', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: notesToAnalyze, id: currentLead.id })
-        });
-        const data = await res.json();
-        if (data.success && data.data) {
-          const { salary, employmentStatus, medicalStatus } = data.data;
-          const updates = {
-            salary: salary || currentLead.salary || "",
-            employmentStatus: employmentStatus || currentLead.employmentStatus || "",
-            medicalStatus: medicalStatus || currentLead.medicalStatus || ""
-          };
-          // Persist the extracted AI fields to local state & PostgreSQL immediately
-          await handleLeadUpdate(currentLead.id, updates, true);
+    // 3. Persist notes in the background without blocking UI close
+    if (notesChanged || pendingUpdatesRef.current[currentLead.id]) {
+      handleLeadUpdate(currentLead.id, { liveCallNotes: notesToAnalyze }, true);
+    }
+
+    // 4. Trigger AI analysis asynchronously ONLY if notes actually changed
+    if (notesChanged && notesToAnalyze.trim()) {
+      void (async () => {
+        try {
+          const res = await fetch('/api/leads/analyze-call', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: notesToAnalyze, id: currentLead.id })
+          });
+          const data = await res.json();
+          if (data.success && data.data) {
+            const { salary, employmentStatus, medicalStatus } = data.data;
+            const updates = {
+              salary: salary || currentLead.salary || "",
+              employmentStatus: employmentStatus || currentLead.employmentStatus || "",
+              medicalStatus: medicalStatus || currentLead.medicalStatus || ""
+            };
+            await handleLeadUpdate(currentLead.id, updates, true);
+          }
+        } catch (err) {
+          console.error("Error analyzing live call notes on close:", err);
         }
-      } catch (err) {
-        console.error("Error analyzing live call notes on close:", err);
-      }
+      })();
     }
   };
 
@@ -2329,6 +2334,24 @@ const ringback = new RingbackGenerator();
         
         return getArchiveTime(b) - getArchiveTime(a);
     }), [leads, globalSearch]);
+
+  const [visibleCount, setVisibleCount] = useState<number>(60);
+  useEffect(() => {
+    setVisibleCount(60);
+  }, [activeTab, globalSearch]);
+
+  const currentTabLeads = activeTab === 'crm'
+    ? crmLeads
+    : activeTab === 'followup'
+      ? followupLeads
+      : activeTab === 'noanswer'
+        ? noAnswerLeads
+        : archiveLeads;
+
+  const displayedTabLeads = useMemo(
+    () => currentTabLeads.slice(0, visibleCount),
+    [currentTabLeads, visibleCount]
+  );
 
   const cardClass = "premium-glass rounded-3xl transition-all duration-300 hover:scale-[1.02] hover:shadow-xl dark:hover:shadow-indigo-500/10";
 
@@ -2961,16 +2984,15 @@ const ringback = new RingbackGenerator();
                 </tr>
               </thead>
               <tbody className="divide-y divide-indigo-500/5 opacity-100">
-                {(activeTab === 'crm' ? crmLeads : activeTab === 'followup' ? followupLeads : activeTab === 'noanswer' ? noAnswerLeads : archiveLeads).map((lead, idx) => (
+                {displayedTabLeads.map((lead) => (
                   <tr 
                     key={lead.id}
                     id={`lead-row-${lead.id}`}
-                    className={`group transition-all duration-500 animate-in fade-in slide-in-from-bottom-4 fill-mode-both ${
+                    className={`group transition-colors duration-200 ${
                       highlightedLeadId === lead.id
                         ? 'bg-rose-100/90 dark:bg-rose-950/80 ring-4 ring-rose-500 shadow-2xl shadow-rose-500/50 scale-[1.01] z-30 relative animate-pulse'
                         : 'hover:bg-white/60 dark:hover:bg-white/5'
                     }`}
-                    style={{ animationDelay: `${idx * 50}ms`, transitionTimingFunction: 'cubic-bezier(0.23, 1, 0.32, 1)' }}
                   >
                     {showSecretPanel && (
                       <td className="px-4 py-5 text-center">
@@ -3151,7 +3173,7 @@ const ringback = new RingbackGenerator();
             <div className="md:hidden">
               {mobileViewMode === 'list' ? (
                 <div className="flex flex-col divide-y divide-slate-100 dark:divide-slate-800/80 p-2 overflow-y-auto pb-28">
-                  {(activeTab === 'crm' ? crmLeads : activeTab === 'followup' ? followupLeads : activeTab === 'noanswer' ? noAnswerLeads : archiveLeads).map((lead) => (
+                  {displayedTabLeads.map((lead) => (
                     <div 
                       key={`mob-list-${lead.id}`} 
                       id={`mob-lead-row-${lead.id}`} 
@@ -3259,7 +3281,7 @@ const ringback = new RingbackGenerator();
                 </div>
               ) : (
                 <div className="flex flex-col gap-4 p-4 overflow-y-auto pb-28">
-                  {(activeTab === 'crm' ? crmLeads : activeTab === 'followup' ? followupLeads : activeTab === 'noanswer' ? noAnswerLeads : archiveLeads).map((lead) => (
+                  {displayedTabLeads.map((lead) => (
                     <div 
                       key={`mob-${lead.id}`} 
                       id={`mob-lead-row-${lead.id}`} 
@@ -3416,6 +3438,17 @@ const ringback = new RingbackGenerator();
                 </div>
               )}
             </div>
+            {currentTabLeads.length > visibleCount && (
+              <div className="flex justify-center py-6 px-4 pb-28 md:pb-6">
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount(prev => prev + 60)}
+                  className="px-6 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-lg shadow-indigo-500/20 active:scale-95 transition-all"
+                >
+                  הצג עוד 60 לידים (מוצגים {displayedTabLeads.length} מתוך {currentTabLeads.length})
+                </button>
+              </div>
+            )}
             </div>
             </>
           )}
